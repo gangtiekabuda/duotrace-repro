@@ -47,28 +47,14 @@ python scripts/generate_llm_benchmark_data.py \
 
 This exports both native JSON trajectories (`raw_native_benchmark_format/`) and DUOTRACE invocation-tree JSONL files (`duotrace_jsonl/normal_train_all.jsonl` & `failure_test_all.jsonl`) with automatic checkpoint/resume.
 
-### 3. Download, Train & Evaluate on Who&When (Pre-`mistake_step` Normal Prefixes)
-
-```bash
-# Download official 184 Who&When instances (58 Hand-Crafted + 126 Algorithm-Generated):
-python scripts/download_who_and_when.py
-
-# Truncate normal prefixes before mistake_step, train DUOTRACE, and evaluate:
-python scripts/run_who_and_when.py --semantic-backend huggingface
-
-# Fast run (skipping 9-variant ablation sweep) or offline hash embeddings:
-python scripts/run_who_and_when.py --semantic-backend huggingface --skip-ablations
-python scripts/run_who_and_when.py --semantic-backend hash
-```
-
-### 4. Run End-to-End Synthetic Demo & Unit Tests
+### 3. Run End-to-End Synthetic Demo & Unit Tests
 
 ```bash
 python -m unittest discover -s tests -v
 python scripts/demo_pipeline.py
 ```
 
-### 5. Train on Custom Normal Trajectories (JSONL)
+### 4. Train on Custom Normal Trajectories (JSONL)
 
 Each line in `--train-jsonl` represents a trajectory:
 
@@ -95,7 +81,7 @@ python scripts/train.py \
   --output-ckpt checkpoints/duotrace_vae.pt
 ```
 
-### 6. Online Failure Attribution with Real LLMs (Qwen3.5-plus / GPT-5 / DeepSeek-R1)
+### 5. Online Failure Attribution with Real LLMs (Qwen3.5-plus / GPT-5 / DeepSeek-R1)
 
 ```bash
 export OPENAI_API_KEY="your-api-key"
