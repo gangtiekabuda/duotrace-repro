@@ -1,0 +1,37 @@
+# Virtual environments & Python caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+
+# Datasets, generated data, model checkpoints & experiment outputs (root-level only, keep duotrace/data/ code!)
+/data/
+/checkpoints/
+/outputs/
+*.pt
+*.pth
+*.ckpt
+*.pkl
+*.parquet
+*.jsonl
+*.zip
+
+# Secrets & environment files (NEVER commit API keys or credentials)
+.env
+.env.*
+*.key
+*.pem
+secrets.*
+
+# OS / IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
