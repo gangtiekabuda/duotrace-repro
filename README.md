@@ -22,37 +22,53 @@ Faithful PyTorch reproduction of **DUOTRACE** (*"Cascade Failure Attribution for
 
 ### 1. Environment Setup
 
-```powershell
-# Using the pre-configured virtual environment in this workspace:
-.\.venv\Scripts\Activate.ps1
+```bash
+pip install -r requirements.txt
 
 # (Optional) Install pretrained HuggingFace encoders for real text benchmarks:
 pip install sentence-transformers transformers
 ```
 
-### 2. Train & Evaluate on Who&When (Pre-`mistake_step` Normal Prefixes)
+### 2. Generate Native Benchmark Trajectories via LLM API (SWE-bench / VitaBench / WebArena)
 
-All 184 Who&When JSON instances (`data/who_and_when/Hand-Crafted` & `data/who_and_when/Algorithm-Generated`) are already downloaded locally. To truncate normal prefixes before `mistake_step`, train DUOTRACE, and evaluate on Who&When:
+`duotrace/data/llm_prompts.py` provides native-schema prompts for **SWE-bench**, **VitaBench**, and **WebArena** together with a **post-generation Outcome Verification** prompt (Section 4.1). Set `ARK_API_KEY` and run:
 
-```powershell
-# With pretrained HuggingFace MiniLM encoders (GPU recommended, or CPU):
-.\.venv\Scripts\python.exe scripts/run_who_and_when.py --semantic-backend huggingface
+```bash
+export ARK_API_KEY="your-ark-api-key"
 
-# Fast run (skipping 9-variant ablation sweep):
-.\.venv\Scripts\python.exe scripts/run_who_and_when.py --semantic-backend huggingface --skip-ablations
-
-# Instant offline run with deterministic 384-d hash embeddings:
-.\.venv\Scripts\python.exe scripts/run_who_and_when.py --semantic-backend hash
+python scripts/generate_llm_benchmark_data.py \
+  --output-dir data/llm_native_benchmarks \
+  --normal-count 700 \
+  --failure-count 250 \
+  --min-steps 20 \
+  --max-steps 34 \
+  --workers 8
 ```
 
-### 3. Run End-to-End Synthetic Demo & Unit Tests
+This exports both native JSON trajectories (`raw_native_benchmark_format/`) and DUOTRACE invocation-tree JSONL files (`duotrace_jsonl/normal_train_all.jsonl` & `failure_test_all.jsonl`) with automatic checkpoint/resume.
 
-```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
-.\.venv\Scripts\python.exe scripts/demo_pipeline.py
+### 3. Download, Train & Evaluate on Who&When (Pre-`mistake_step` Normal Prefixes)
+
+```bash
+# Download official 184 Who&When instances (58 Hand-Crafted + 126 Algorithm-Generated):
+python scripts/download_who_and_when.py
+
+# Truncate normal prefixes before mistake_step, train DUOTRACE, and evaluate:
+python scripts/run_who_and_when.py --semantic-backend huggingface
+
+# Fast run (skipping 9-variant ablation sweep) or offline hash embeddings:
+python scripts/run_who_and_when.py --semantic-backend huggingface --skip-ablations
+python scripts/run_who_and_when.py --semantic-backend hash
 ```
 
-### 4. Train on Custom Normal Trajectories (JSONL)
+### 4. Run End-to-End Synthetic Demo & Unit Tests
+
+```bash
+python -m unittest discover -s tests -v
+python scripts/demo_pipeline.py
+```
+
+### 5. Train on Custom Normal Trajectories (JSONL)
 
 Each line in `--train-jsonl` represents a trajectory:
 
@@ -71,26 +87,25 @@ Each line in `--train-jsonl` represents a trajectory:
 
 Train the detector:
 
-```powershell
-.\.venv\Scripts\python.exe scripts/train.py `
-  --config configs/default.yaml `
-  --train-jsonl path/to/normal_trajectories.jsonl `
-  --replay-jsonl path/to/verified_replays.jsonl `
-  --semantic-backend huggingface `
+```bash
+python scripts/train.py \
+  --config configs/default.yaml \
+  --train-jsonl data/llm_native_benchmarks/duotrace_jsonl/normal_train_all.jsonl \
+  --semantic-backend huggingface \
   --output-ckpt checkpoints/duotrace_vae.pt
 ```
 
-### 4. Online Failure Attribution with Real LLMs (Qwen3.5-plus / GPT-5 / DeepSeek-R1)
+### 6. Online Failure Attribution with Real LLMs (Qwen3.5-plus / GPT-5 / DeepSeek-R1)
 
-```powershell
-$env:OPENAI_API_KEY = "your-api-key"
-$env:OPENAI_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+```bash
+export OPENAI_API_KEY="your-api-key"
+export OPENAI_BASE_URL="https://dashscope.aliyuncs.com/compatible-mode/v1"
 
-.\.venv\Scripts\python.exe scripts/attribute.py `
-  --ckpt checkpoints/duotrace_vae.pt `
-  --eval-jsonl path/to/failed_trajectories.jsonl `
-  --filter duotrace `
-  --judge correct `
-  --llm-model qwen3.5-plus `
+python scripts/attribute.py \
+  --ckpt checkpoints/duotrace_vae.pt \
+  --eval-jsonl data/llm_native_benchmarks/duotrace_jsonl/failure_test_all.jsonl \
+  --filter duotrace \
+  --judge correct \
+  --llm-model qwen3.5-plus \
   --output-jsonl outputs/predictions.jsonl
 ```
