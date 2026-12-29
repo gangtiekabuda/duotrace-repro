@@ -1,5 +1,8 @@
-"""LLM Trajectory Generator for Native SWE-bench, VitaBench, and WebArena Schemas
-with Post-Generation Outcome Verification (ByteDance Ark Responses API).
+"""LLM-driven Native Benchmark Trajectory Generator using ByteDance Ark Responses API.
+
+Implements DUOTRACE Section 4.1 (Outcome-Verified Replay) over SWE-bench, VitaBench,
+and WebArena tasks using their native original schemas and post-generation Outcome Verification,
+then exports both native JSON files and unified DUOTRACE tree JSONL files.
 """
 
 from __future__ import annotations
@@ -14,7 +17,7 @@ import time
 from typing import Any
 import httpx
 
-from llm_prompts import (
+from duotrace.data.llm_prompts import (
     BENCHMARK_DESCRIPTIONS,
     BenchmarkSeedTask,
     NATIVE_GENERATION_PROMPT_TEMPLATE,
@@ -25,6 +28,7 @@ from llm_prompts import (
     SEED_TASKS,
     TASK_EXPANSION_PROMPT,
 )
+from duotrace.data.trajectory import StepNode, Trajectory, estimate_tokens, save_trajectories_jsonl
 
 
 DEFAULT_ARK_URL = "https://ark-cn-beijing.bytedance.net/api/v3/responses"
@@ -125,7 +129,7 @@ class ArkResponsesClient:
 
 
 def extract_json_payload(raw_text: str) -> Any:
-    """Robustly extract a JSON object or array from an LLM response."""
+    """Robustly parse a JSON object or array from an LLM response."""
     cleaned = raw_text.strip()
     cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s*```$", "", cleaned)
@@ -154,17 +158,13 @@ def expand_tasks_for_benchmark(
     target_count: int,
     batch_size: int = 10,
 ) -> list[BenchmarkSeedTask]:
-    """Expand seed tasks into `target_count` diverse tasks for a given benchmark."""
+    """Use Ark LLM to expand seed tasks into `target_count` diverse benchmark tasks."""
     seeds = [t for t in SEED_TASKS if t.benchmark == benchmark]
     tasks: list[BenchmarkSeedTask] = list(seeds)
     if len(tasks) >= target_count:
         return tasks[:target_count]
 
-    seed_preview = json.dumps(
-        [asdict(s) for s in seeds],
-        indent=2,
-        ensure_ascii=False,
-    )
+    seed_preview = json.dumps([asdict(s) for s in seeds], indent=2, ensure_ascii=False)
     seen_questions = {t.question.strip().lower() for t in tasks}
     batch_idx = 0
 
@@ -219,7 +219,7 @@ def generate_native_trajectory(
     max_steps: int = 34,
     verify_outcome: bool = True,
 ) -> dict[str, Any] | None:
-    """Generate a native-schema trajectory for SWE-bench, VitaBench, or WebArena."""
+    """Generate a trajectory in the native original schema of SWE-bench, VitaBench, or WebArena."""
     bm = task.benchmark.lower()
     sys_prompt = _NATIVE_SYSTEM_PROMPTS[bm]
 
@@ -256,7 +256,6 @@ def generate_native_trajectory(
 
     steps: list[dict[str, Any]] = [s for s in parsed["trajectory"] if isinstance(s, dict)]
 
-    # Seamless continuation if slightly below min_steps
     if len(steps) < min_steps:
         needed = min_steps - len(steps) + 2
         cont_prompt = (
@@ -283,8 +282,6 @@ def generate_native_trajectory(
         or parsed.get("final_patch_summary")
         or json.dumps(steps[-1], ensure_ascii=False)
     )
-
-    # Post-generation Outcome Verification (reference answer used ONLY here)
     if verify_outcome and is_normal and task.reference_answer:
         ver_prompt = OUTCOME_VERIFIER_PROMPT.format(
             question=task.question,
@@ -319,7 +316,70 @@ def generate_native_trajectory(
     return parsed
 
 
-def run_batch_native_generation(
+def parse_native_record_to_trajectory(raw: dict[str, Any], file_stem: str) -> Trajectory:
+    """Convert a native SWE-bench / VitaBench / WebArena JSON record into a DUOTRACE `Trajectory`."""
+    bm = str(raw.get("benchmark", "swebench")).lower()
+    steps = raw.get("trajectory", [])
+    nodes: list[StepNode] = []
+    edges: list[tuple[str, str]] = []
+
+    for idx, st in enumerate(steps):
+        agent = str(st.get("agent") or st.get("role") or f"{bm}_agent")
+        if bm == "swebench":
+            op = str(st.get("action_type", "bash"))
+            content = (
+                f"Thought: {st.get('thought', '')}\n"
+                f"Action: {st.get('action', '')}\n"
+                f"Observation: {st.get('observation', '')}"
+            ).strip()
+        elif bm == "vitabench":
+            op = str(st.get("tool_name") or st.get("role") or "respond")
+            args_str = json.dumps(st["tool_args"], ensure_ascii=False) if st.get("tool_args") else ""
+            content = f"{st.get('content', '')}\nArgs: {args_str}".strip() if args_str else str(st.get("content", ""))
+        else:  # webarena
+            act = str(st.get("action", "observe"))
+            op = act.split()[0] if act.split() else "browser_action"
+            content = (
+                f"URL: {st.get('url', '')} | Title: {st.get('page_title', '')}\n"
+                f"A11y: {st.get('a11y_tree_snippet', '')}\n"
+                f"Thought: {st.get('thought', '')}\n"
+                f"Action: {act}"
+            ).strip()
+
+        nodes.append(
+            StepNode(
+                node_id=str(idx),
+                agent=agent,
+                operator=op,
+                content=content,
+                token_count=estimate_tokens(content),
+                exec_order=idx,
+                orig_node_id=str(idx),
+            )
+        )
+        if idx > 0:
+            pid = st.get("parent_step_id")
+            if isinstance(pid, int) and 0 <= pid < idx:
+                edges.append((str(pid), str(idx)))
+            else:
+                edges.append((str(idx - 1), str(idx)))
+
+    is_norm = bool(raw.get("is_correct", True))
+    return Trajectory(
+        trajectory_id=f"native_{bm}_{file_stem}",
+        query=str(raw.get("question") or raw.get("intent") or raw.get("problem_statement") or ""),
+        nodes=nodes,
+        edges=edges,
+        is_success=is_norm,
+        failure_step_id=None if is_norm else str(raw.get("mistake_step")),
+        failure_agent=None if is_norm else str(raw.get("mistake_agent")),
+        subset=f"native_{bm}",
+        task_category=str(raw.get("task_category", bm)),
+        metadata={"benchmark": bm, "schema_style": f"native_{bm}"},
+    ).ensure_tree()
+
+
+def run_batch_llm_generation(
     client: ArkResponsesClient,
     output_dir: str | Path,
     normal_count: int = 700,
@@ -329,13 +389,16 @@ def run_batch_native_generation(
     workers: int = 8,
     verify_outcome: bool = True,
 ) -> dict[str, Any]:
-    """Generate native SWE-bench / VitaBench / WebArena trajectories with checkpoint/resume."""
+    """Generate native SWE-bench / VitaBench / WebArena trajectories and export DUOTRACE JSONL."""
     out_root = Path(output_dir)
+    raw_native_root = out_root / "raw_native_benchmark_format"
+    jsonl_root = out_root / "duotrace_jsonl"
     benchmarks = ("swebench", "vitabench", "webarena")
 
     for split in ("Normal", "Failure"):
         for bm in benchmarks:
-            (out_root / split / bm).mkdir(parents=True, exist_ok=True)
+            (raw_native_root / split / bm).mkdir(parents=True, exist_ok=True)
+    jsonl_root.mkdir(parents=True, exist_ok=True)
 
     total_needed = normal_count + failure_count
     task_pool_file = out_root / "expanded_tasks_pool.json"
@@ -360,13 +423,13 @@ def run_batch_native_generation(
     for t in tasks[:normal_count]:
         norm_counters[t.benchmark] += 1
         c = norm_counters[t.benchmark]
-        jobs.append((True, c, t, out_root / "Normal" / t.benchmark / f"{c}.json"))
+        jobs.append((True, c, t, raw_native_root / "Normal" / t.benchmark / f"{c}.json"))
 
     fail_counters = {bm: 0 for bm in benchmarks}
     for t in tasks[normal_count : normal_count + failure_count]:
         fail_counters[t.benchmark] += 1
         c = fail_counters[t.benchmark]
-        jobs.append((False, c, t, out_root / "Failure" / t.benchmark / f"{c}.json"))
+        jobs.append((False, c, t, raw_native_root / "Failure" / t.benchmark / f"{c}.json"))
 
     pending = [j for j in jobs if not j[3].exists()]
     print(f"Total target trajectories: {len(jobs)} | Already done: {len(jobs) - len(pending)} | Pending: {len(pending)}")
@@ -400,35 +463,27 @@ def run_batch_native_generation(
                 if idx_done % 10 == 0 or idx_done == len(pending):
                     print(f"[Progress] {idx_done}/{len(pending)} completed ({done_ok} succeeded, latest={fname} steps={n_steps})")
 
-    # Export consolidated JSONL files
-    def _collect(split_name: str) -> list[dict[str, Any]]:
-        rows: list[dict[str, Any]] = []
+    def _export_native(split_name: str) -> list[Trajectory]:
+        trajs: list[Trajectory] = []
         for bm in benchmarks:
-            for fp in sorted((out_root / split_name / bm).glob("*.json"), key=lambda p: int(p.stem)):
-                rows.append(json.loads(fp.read_text(encoding="utf-8")))
-        return rows
+            files = sorted((raw_native_root / split_name / bm).glob("*.json"), key=lambda p: int(p.stem))
+            for fp in files:
+                rec = json.loads(fp.read_text(encoding="utf-8"))
+                trajs.append(parse_native_record_to_trajectory(rec, file_stem=f"{split_name.lower()}_{fp.stem}"))
+        return trajs
 
-    norm_rows = _collect("Normal")
-    fail_rows = _collect("Failure")
+    nat_norm = _export_native("Normal")
+    nat_fail = _export_native("Failure")
 
-    with open(out_root / "normal_trajectories.jsonl", "w", encoding="utf-8") as f:
-        for r in norm_rows:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
-    with open(out_root / "failure_trajectories.jsonl", "w", encoding="utf-8") as f:
-        for r in fail_rows:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    save_trajectories_jsonl(nat_norm, jsonl_root / "normal_train_all.jsonl")
+    save_trajectories_jsonl(nat_fail, jsonl_root / "failure_test_all.jsonl")
 
-    all_rows = norm_rows + fail_rows
     manifest = {
         "output_dir": str(out_root),
-        "normal_count": len(norm_rows),
-        "failure_count": len(fail_rows),
-        "total_trajectories": len(all_rows),
-        "avg_steps": round(sum(len(r.get("trajectory", [])) for r in all_rows) / max(1, len(all_rows)), 2),
-        "by_benchmark": {
-            bm: sum(1 for r in all_rows if r.get("benchmark") == bm)
-            for bm in benchmarks
-        },
+        "native_normal_count": len(nat_norm),
+        "native_failure_count": len(nat_fail),
+        "total_trajectories": len(nat_norm) + len(nat_fail),
+        "avg_steps": round(sum(t.num_nodes for t in (nat_norm + nat_fail)) / max(1, len(nat_norm) + len(nat_fail)), 2),
     }
     (out_root / "dataset_manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     return manifest

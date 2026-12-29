@@ -1,5 +1,5 @@
 """Native Benchmark-Style Trajectory Prompts & Post-Generation Outcome Verification Prompt
-for SWE-bench, VitaBench, and WebArena.
+for SWE-bench, VitaBench, and WebArena (DUOTRACE Section 4.1).
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ class BenchmarkSeedTask:
     task_category: str
     question: str
     context: str
-    reference_answer: str    # Used ONLY for post-generation Outcome Verification
+    reference_answer: str    # Used ONLY for post-generation Outcome Verification (Sec. 4.1)
 
 
 # ---------------------------------------------------------------------------
@@ -131,9 +131,9 @@ Output ONLY a single valid JSON object matching the system schema{extra_fault_ke
 
 
 # ---------------------------------------------------------------------------
-# 3. Post-Generation Outcome Verification Prompt (reference answer used ONLY here)
+# 3. Post-Generation Outcome Verification Prompt (Section 4.1)
 # ---------------------------------------------------------------------------
-OUTCOME_VERIFIER_PROMPT = """You are a strict post-generation Outcome Verifier.
+OUTCOME_VERIFIER_PROMPT = """You are a strict post-generation Outcome Verifier (DUOTRACE Section 4.1).
 Check whether the multi-agent trajectory's final answer satisfies the reference answer / environment success criteria AND whether the reasoning chain is logically consistent without fabricated shortcuts.
 
 Task Query: {question}
@@ -166,7 +166,6 @@ BENCHMARK_DESCRIPTIONS: dict[str, str] = {
 
 
 SEED_TASKS: list[BenchmarkSeedTask] = [
-    # --- SWE-bench Seeds ---
     BenchmarkSeedTask(
         benchmark="swebench",
         task_id="swebench_django_001",
@@ -205,7 +204,6 @@ SEED_TASKS: list[BenchmarkSeedTask] = [
         context="Repository: pytest-dev/pytest. Relevant files: src/_pytest/python_api.py, testing/python/approx.py.",
         reference_answer="Updated ApproxMapping and _recursive_sequence_map in src/_pytest/python_api.py to unwrap NumPy scalar types cleanly and passed testing/python/approx.py.",
     ),
-    # --- VitaBench Seeds ---
     BenchmarkSeedTask(
         benchmark="vitabench",
         task_id="vitabench_dining_001",
@@ -245,7 +243,6 @@ SEED_TASKS: list[BenchmarkSeedTask] = [
         context="Interactive tools available: DeliveryStoreAPI, CouponWalletAPI, CartPricingCalculator.",
         reference_answer="Identified optimal single-store cart with exact drink customizations and verified maximum-discount coupon combination.",
     ),
-    # --- WebArena Seeds ---
     BenchmarkSeedTask(
         benchmark="webarena",
         task_id="webarena_shopping_001",

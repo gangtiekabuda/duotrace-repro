@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "duotrace"
+version = "0.1.0"
+description = "Reproduction of DUOTRACE: Cascade Failure Attribution for Multi-Agent Systems"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.1.0",
+    "numpy>=1.24.0",
+    "httpx>=0.25.0",
+    "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+encoders = [
+    "sentence-transformers>=2.6.0",
+    "transformers>=4.38.0",
+]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["duotrace*"]
